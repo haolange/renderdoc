@@ -169,6 +169,37 @@ void WrappedVulkan::ReplayIndirectCB(VkCommandBuffer commandBuffer, VkBuffer buf
   const uint32_t drawidx = (curEID > baseEventID) ? (curEID - baseEventID - 1) : 0;
   const uint32_t firstDraw = m_FirstEventID <= 1 ? 0 : drawidx;
 
+  if(!m_ActionCallback->SplitMultiDraws())
+  {
+    // nothing of the multidraw is replayed if the selection ends at its parent marker
+    if(m_LastEventID <= baseEventID)
+      return;
+
+    const bool mesh =
+        type == VkIndirectPatchType::MeshIndirect || type == VkIndirectPatchType::MeshIndirectCount;
+    const ActionFlags flags = mesh ? ActionFlags::MeshDispatch : ActionFlags::Drawcall;
+
+    uint32_t eventId = HandlePreCallback(commandBuffer, flags);
+
+    if(mesh)
+      ObjDisp(commandBuffer)
+          ->CmdDrawMeshTasksIndirectEXT(Unwrap(commandBuffer), Unwrap(buffer), offset,
+                                        countToReplay, stride);
+    else if(type == VkIndirectPatchType::DrawIndexedIndirect ||
+            type == VkIndirectPatchType::DrawIndexedIndirectCount)
+      ObjDisp(commandBuffer)
+          ->CmdDrawIndexedIndirect(Unwrap(commandBuffer), Unwrap(buffer), offset, countToReplay,
+                                   stride);
+    else
+      ObjDisp(commandBuffer)
+          ->CmdDrawIndirect(Unwrap(commandBuffer), Unwrap(buffer), offset, countToReplay, stride);
+
+    if(eventId)
+      m_ActionCallback->PostDraw(eventId, flags, commandBuffer);
+
+    return;
+  }
+
   // copy off the buffer segment to our indirect draw buffer
 
   VkMarkerRegion::Begin(StringFormat::Fmt("Drawcall callback replay (drawCount=%u)", countToReplay),

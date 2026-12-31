@@ -57,6 +57,10 @@ RDOC_CONFIG(bool, Capture_IncludeExtendedThumbnail, false,
 
 RDOC_CONFIG(bool, Replay_Debug_PrintChunkTimings, false, "Print stats of chunk processing times");
 
+RDOC_CONFIG(bool, Replay_EventIDLabels, false,
+            "Wrap each replayed action in a native debug label named EID:<event id>, so that "
+            "external GPU profilers can attribute work to events (Vulkan and D3D12).");
+
 RDOC_CONFIG(bool, Replay_Debug_SingleThreadedCompilation, false,
             "Compile all shaders and PSOs single-threaded.");
 

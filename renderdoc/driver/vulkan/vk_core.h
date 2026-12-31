@@ -226,6 +226,10 @@ struct VulkanActionCallback
   // match.
   virtual bool ForceLoadRPs() = 0;
 
+  // Returns false if indirect multidraws should stay as one native call, with PreDraw/PostDraw
+  // around the whole of it for the parent event, instead of being replayed one sub-draw at a time.
+  virtual bool SplitMultiDraws() { return true; }
+
   // Diagnostic physical passes may require input descriptors with different layouts. The callback
   // owns temporary sets; source descriptor identities and tracked contents remain unchanged.
   virtual VkDescriptorSet PatchInputDescriptorSet(ResourceId set, const VulkanRenderState &state)

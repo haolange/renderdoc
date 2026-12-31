@@ -39,6 +39,7 @@
 #include "stb/stb_image_write.h"
 
 RDOC_EXTERN_CONFIG(bool, Replay_Debug_PrintChunkTimings);
+RDOC_EXTERN_CONFIG(bool, Replay_EventIDLabels);
 
 RDOC_EXTERN_CONFIG(bool, Vulkan_Debug_VerboseCommandRecording);
 
@@ -5256,6 +5257,68 @@ VkResourceRecord *WrappedVulkan::RegisterSurface(WindowingSystem system, void *h
   return (VkResourceRecord *)new PackedWindowHandle(system, handle);
 }
 
+// labels each action for external GPU profilers during replay, when Replay_EventIDLabels is set.
+// Installed only for whole-frame replays, and only if no other callback is active.
+struct VulkanEventIDLabelCallback : public VulkanActionCallback
+{
+  VulkanEventIDLabelCallback(WrappedVulkan *vk, bool wholeFrame) : m_pDriver(vk)
+  {
+    if(wholeFrame && Replay_EventIDLabels() && m_pDriver->GetActionCB() == NULL)
+      m_pDriver->SetActionCB(this);
+  }
+  ~VulkanEventIDLabelCallback()
+  {
+    if(m_pDriver->GetActionCB() == this)
+      m_pDriver->SetActionCB(NULL);
+  }
+
+  void Begin(uint32_t eid, VkCommandBuffer cmd)
+  {
+    VkMarkerRegion::Begin(StringFormat::Fmt("EID:%u", eid), cmd);
+  }
+  bool End(VkCommandBuffer cmd)
+  {
+    VkMarkerRegion::End(cmd);
+    // never ask for the action to be repeated
+    return false;
+  }
+
+  void PreDraw(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override { Begin(eid, cmd); }
+  bool PostDraw(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override { return End(cmd); }
+  void PostRedraw(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override {}
+  void PreDispatch(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override
+  {
+    Begin(eid, cmd);
+  }
+  bool PostDispatch(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override
+  {
+    return End(cmd);
+  }
+  void PostRedispatch(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override {}
+  void PreMisc(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override { Begin(eid, cmd); }
+  bool PostMisc(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override { return End(cmd); }
+  void PostRemisc(uint32_t eid, ActionFlags flags, VkCommandBuffer cmd) override {}
+  void PreEndCommandBuffer(VkCommandBuffer cmd) override {}
+  // a command buffer submitted or executed N times is recorded once, so its labels can only name
+  // one set of events. We keep the first (primary) EIDs and the aliases get no labels of their own.
+  void AliasEvent(uint32_t primary, uint32_t alias) override {}
+  bool SplitSecondary() override { return false; }
+  bool ForceLoadRPs() override { return false; }
+  // splitting adds transfers and barriers that would show up in the profile. The sub-draws of a
+  // multidraw are therefore all covered by the parent event's label.
+  bool SplitMultiDraws() override { return false; }
+  void PreCmdExecute(uint32_t baseEid, uint32_t secondaryFirst, uint32_t secondaryLast,
+                     VkCommandBuffer cmd) override
+  {
+  }
+  void PostCmdExecute(uint32_t baseEid, uint32_t secondaryFirst, uint32_t secondaryLast,
+                      VkCommandBuffer cmd) override
+  {
+  }
+
+  WrappedVulkan *m_pDriver;
+};
+
 void WrappedVulkan::ReplayLog(uint32_t startEventID, uint32_t endEventID, ReplayLogType replayType,
                               VkQueryPool frameTimestampPool)
 {
@@ -5291,6 +5354,8 @@ void WrappedVulkan::ReplayLog(uint32_t startEventID, uint32_t endEventID, Replay
       m_RerecordCmdList.clear();
     });
   }
+
+  VulkanEventIDLabelCallback eventIDLabels(this, !partial);
 
   if(!partial)
   {

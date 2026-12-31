@@ -45,6 +45,7 @@
 #include "d3d12_shader_cache.h"
 
 RDOC_EXTERN_CONFIG(bool, Replay_Debug_PrintChunkTimings);
+RDOC_EXTERN_CONFIG(bool, Replay_EventIDLabels);
 
 RDOC_EXTERN_CONFIG(bool, Replay_Debug_SingleThreadedCompilation);
 
@@ -5734,6 +5735,55 @@ RDResult WrappedID3D12Device::ReadLogInitialisation(RDCFile *rdc, bool storeStru
   return ResultCode::Succeeded;
 }
 
+// labels each action for external GPU profilers during replay, when Replay_EventIDLabels is set.
+// Installed only for whole-frame replays, and only if no other callback is active.
+struct D3D12EventIDLabelCallback : public D3D12ActionCallback
+{
+  D3D12EventIDLabelCallback(D3D12CommandData *cmdData, bool wholeFrame) : m_CmdData(cmdData)
+  {
+    if(wholeFrame && Replay_EventIDLabels() && m_CmdData->m_ActionCallback == NULL)
+      m_CmdData->m_ActionCallback = this;
+  }
+  ~D3D12EventIDLabelCallback()
+  {
+    if(m_CmdData->m_ActionCallback == this)
+      m_CmdData->m_ActionCallback = NULL;
+  }
+
+  void Begin(uint32_t eid, ID3D12GraphicsCommandListX *cmd)
+  {
+    D3D12MarkerRegion::Begin(cmd, StringFormat::Fmt("EID:%u", eid));
+  }
+  bool End(ID3D12GraphicsCommandListX *cmd)
+  {
+    D3D12MarkerRegion::End(cmd);
+    // never ask for the action to be repeated
+    return false;
+  }
+
+  void PreDraw(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override { Begin(eid, cmd); }
+  bool PostDraw(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override { return End(cmd); }
+  void PostRedraw(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override {}
+  void PreDispatch(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override { Begin(eid, cmd); }
+  bool PostDispatch(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override { return End(cmd); }
+  void PostRedispatch(uint32_t eid, ID3D12GraphicsCommandListX *cmd) override {}
+  void PreMisc(uint32_t eid, ActionFlags flags, ID3D12GraphicsCommandListX *cmd) override
+  {
+    Begin(eid, cmd);
+  }
+  bool PostMisc(uint32_t eid, ActionFlags flags, ID3D12GraphicsCommandListX *cmd) override
+  {
+    return End(cmd);
+  }
+  void PostRemisc(uint32_t eid, ActionFlags flags, ID3D12GraphicsCommandListX *cmd) override {}
+  void PreCloseCommandList(ID3D12GraphicsCommandListX *cmd) override {}
+  // a command list submitted N times is recorded once, so its labels can only name one set of
+  // events. We keep the first (primary) EIDs and the aliases get no labels of their own.
+  void AliasEvent(uint32_t primary, uint32_t alias) override {}
+
+  D3D12CommandData *m_CmdData;
+};
+
 void WrappedID3D12Device::ReplayLog(uint32_t startEventID, uint32_t endEventID,
                                     ReplayLogType replayType)
 {
@@ -5769,6 +5819,8 @@ void WrappedID3D12Device::ReplayLog(uint32_t startEventID, uint32_t endEventID,
     if(HasFatalError())
       return;
   }
+
+  D3D12EventIDLabelCallback eventIDLabels(m_Queue->GetCommandData(), !partial);
 
   if(!partial)
   {
