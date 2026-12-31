@@ -4694,24 +4694,23 @@ bool WrappedVulkan::Serialise_vkCreateDevice(SerialiserType &ser, VkPhysicalDevi
       m_PhysicalDeviceData.maxMemoryAllocationSize = 0x80000000U;
     }
 
-    VulkanCreationInfo::pushConstantDescriptorStorage = ResourceIDGen::GetNewUniqueID();
-    VulkanCreationInfo::descriptorSetStorage.resize(
-        m_PhysicalDeviceData.props.limits.maxBoundDescriptorSets);
-    for(size_t i = 0; i < VulkanCreationInfo::descriptorSetStorage.size(); i++)
-      VulkanCreationInfo::descriptorSetStorage[i] = ResourceIDGen::GetNewUniqueID();
+    // these fake IDs are shared by every device in the process, and pipelines of the other captures
+    // currently open refer to the existing ones. Only ever add to them.
+    if(VulkanCreationInfo::pushConstantDescriptorStorage == ResourceId())
+      VulkanCreationInfo::pushConstantDescriptorStorage = ResourceIDGen::GetNewUniqueID();
+    while(VulkanCreationInfo::descriptorSetStorage.size() <
+          m_PhysicalDeviceData.props.limits.maxBoundDescriptorSets)
+      VulkanCreationInfo::descriptorSetStorage.push_back(ResourceIDGen::GetNewUniqueID());
 
     ChooseMemoryIndices();
 
     if(DescriptorBuffers())
     {
-      VulkanCreationInfo::descriptorBufferStorage.resize(
-          m_DescriptorBufferProperties.maxDescriptorBufferBindings);
-      VulkanCreationInfo::inlineBufferStorage.resize(
-          m_DescriptorBufferProperties.maxDescriptorBufferBindings);
-      for(size_t i = 0; i < VulkanCreationInfo::descriptorBufferStorage.size(); i++)
+      while(VulkanCreationInfo::descriptorBufferStorage.size() <
+            m_DescriptorBufferProperties.maxDescriptorBufferBindings)
       {
-        VulkanCreationInfo::descriptorBufferStorage[i] = ResourceIDGen::GetNewUniqueID();
-        VulkanCreationInfo::inlineBufferStorage[i] = ResourceIDGen::GetNewUniqueID();
+        VulkanCreationInfo::descriptorBufferStorage.push_back(ResourceIDGen::GetNewUniqueID());
+        VulkanCreationInfo::inlineBufferStorage.push_back(ResourceIDGen::GetNewUniqueID());
       }
 
       EstimateDescriptorFormats();
